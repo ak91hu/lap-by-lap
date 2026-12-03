@@ -1,7 +1,8 @@
 // Lap by Lap – webszerver: Strava OAuth, háttérfeladatok, PDF-készítés és -letöltés.
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, readFileSync } from 'node:fs';
+import v8 from 'node:v8';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Transform } from 'node:stream';
@@ -10,7 +11,7 @@ import express from 'express';
 import sharp from 'sharp';
 import { PORT, BASE_URL, DATA_DIR, STRAVA, SESSION_SECRET, TRUST_PROXY, isConfigured } from './config.js';
 import { authorizeUrl, exchangeCode, deauthorize, StravaClient } from './strava.js';
-import { createJob, getJob, publicJob, activeJob, queueStats } from './jobs.js';
+import { createJob, getJob, publicJob, activeJob, queueStats, setWait, noteRequest } from './jobs.js';
 import { syncActivities, loadActivities, loadAthlete, summarize, prepareEntries, downloadAvatar } from './sync.js';
 import { athleteDir, booksDir, loadTokens, saveTokens, deleteTokens, deleteAllData, readJson, writeJson } from './store.js';
 import { storeBook, listBooks, getBook, sendBook, deleteBook, deleteAllBooks, applyRetention, startRetentionTimer, remoteEnabled } from './storage.js';
@@ -148,10 +149,8 @@ async function requireAuth(req, res, next) {
 
 function makeClient(athleteId, tokens, job) {
   return new StravaClient(tokens, STRAVA, {
-    onWait: (until, kind) => {
-      job.waitUntil = until;
-      job.waitKind = kind;
-    },
+    onWait: (until, kind) => setWait(job, until, kind),
+    onRequest: (usage) => noteRequest(job, usage),
     onTokens: (tk) => saveTokens(athleteId, tk),
     shouldSkip: () => job.skipApi,
   });
@@ -426,6 +425,9 @@ app.post('/api/book', requireAuth, express.json({ limit: '2mb' }), async (req, r
 
   startJob(req, res, opts.preview ? 'preview' : 'book', async (ctx) => {
     const client = makeClient(athleteId, tokens, ctx.job);
+    // A tördelés a leghosszabb, előre ismert méretű lépés: a hátralévő időbe az elejétől beleszámít.
+    const n = selected.length;
+    ctx.expect([['phaseLayout', opts.toc !== false ? n : 0], ['phasePdf', n], ['phaseUpload', remoteEnabled() && !opts.preview ? 1 : 0]]);
     const athlete = (await loadAthlete(athleteId)) || { id: athleteId };
     const units = opts.units === 'auto' ? (athlete.measurement_preference === 'feet' ? 'imperial' : 'metric') : opts.units;
     const fmt = new Fmt(opts.lang, units);
@@ -571,5 +573,10 @@ startRetentionTimer();
 
 app.listen(PORT, () => {
   console.log(`\n  Lap by Lap: ${BASE_URL}\n`);
+  let jemalloc = false;
+  try {
+    jemalloc = readFileSync('/proc/self/maps', 'utf8').includes('jemalloc');
+  } catch { /* nem Linux */ }
+  console.log(`  memory: rss ${Math.round(process.memoryUsage.rss() / 1e6)} MB, heap limit ${Math.round(v8.getHeapStatistics().heap_size_limit / 1e6)} MB, jemalloc ${jemalloc ? 'on' : 'off'}`);
   if (!isConfigured()) console.log('  ! STRAVA_CLIENT_ID / STRAVA_CLIENT_SECRET missing (.env) – see README.\n');
 });

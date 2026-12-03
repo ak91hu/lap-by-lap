@@ -69,16 +69,16 @@ export function resetSharedPause() {
 }
 
 /** A 15 perces keret negyedóránként (:00, :15, :30, :45), a napi éjfélkor (UTC) nullázódik. */
-export function nextWindow() {
-  const now = new Date();
+export function nextWindow(from = Date.now()) {
+  const now = new Date(from);
   const next = new Date(now);
   next.setUTCSeconds(0, 0);
   next.setUTCMinutes(Math.floor(now.getUTCMinutes() / 15) * 15 + 15);
   return next.getTime() + 5000;
 }
 
-export function nextUtcMidnight() {
-  const d = new Date();
+export function nextUtcMidnight(from = Date.now()) {
+  const d = new Date(from);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 1, 0);
 }
 
@@ -86,7 +86,7 @@ export class StravaClient {
   /**
    * @param {object} tokens     { accessToken, refreshToken, expiresAt } – frissítéskor helyben módosul
    * @param {object} cfg        { clientId, clientSecret }
-   * @param {object} hooks      { onWait(untilMs, kind), onTokens(tokens), shouldSkip() }
+   * @param {object} hooks      { onWait(untilMs, kind), onTokens(tokens), shouldSkip(), onRequest(usage) }
    */
   constructor(tokens, cfg, hooks = {}) {
     this.tokens = tokens;
@@ -145,13 +145,15 @@ export class StravaClient {
   readLimits(res) {
     const limit = res.headers.get('x-readratelimit-limit') || res.headers.get('x-ratelimit-limit');
     const usage = res.headers.get('x-readratelimit-usage') || res.headers.get('x-ratelimit-usage');
-    if (!limit || !usage) return;
-    const [l15, lDay] = limit.split(',').map(Number);
-    const [u15, uDay] = usage.split(',').map(Number);
-    this.lastUsage = { u15, l15, uDay, lDay };
-    // Párhuzamos kérések miatt kis tartalékot hagyunk.
-    if (uDay >= lDay - 3) this.pause(nextUtcMidnight(), 'daily');
-    else if (u15 >= l15 - 3) this.pause(nextWindow(), 'window');
+    if (limit && usage) {
+      const [l15, lDay] = limit.split(',').map(Number);
+      const [u15, uDay] = usage.split(',').map(Number);
+      this.lastUsage = { u15, l15, uDay, lDay };
+      // Párhuzamos kérések miatt kis tartalékot hagyunk.
+      if (uDay >= lDay - 3) this.pause(nextUtcMidnight(), 'daily');
+      else if (u15 >= l15 - 3) this.pause(nextWindow(), 'window');
+    }
+    this.hooks.onRequest?.(this.lastUsage);
   }
 
   async get(path, query = {}) {

@@ -13,7 +13,7 @@ const { downsampleStreams, summarize } = await import('../src/sync.js');
 const { weatherKey } = await import('../src/weather.js');
 const { parseRef, downloadName } = await import('../src/photos.js');
 const { parseTrust } = await import('../src/config.js');
-const { heavyLimit } = await import('../src/jobs.js');
+const { heavyLimit, apiDelay, estimate, createJob, setWait, noteRequest } = await import('../src/jobs.js');
 const strava = await import('../src/strava.js');
 const { t, normLang } = await import('../src/i18n.js');
 
@@ -195,4 +195,55 @@ test('Strava: 404 hibát dob státusszal (a hívó dönti el, mi legyen)', async
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('hátralévő idő: Strava-keret szimulációja (15 perces és napi keret)', () => {
+  const now = Date.UTC(2026, 0, 5, 10, 2, 0); // 10:02 UTC → következő ablak 10:15:05
+  const usage = { u15: 50, l15: 100, uDay: 200, lDay: 1000 };
+  assert.equal(apiDelay(0, usage, now), 0);
+  assert.equal(apiDelay(40, usage, now), 0, 'belefér a mostani ablakba');
+  assert.equal(apiDelay(60, usage, now), 13 * 60000 + 5000, 'a maradék a következő ablakra vár');
+  assert.equal(apiDelay(60 + 97, usage, now), 28 * 60000 + 5000, 'két ablakkal később');
+  // a napi keret végén éjfélig (UTC) kell várni
+  const daily = { u15: 0, l15: 100, uDay: 990, lDay: 1000 };
+  assert.equal(apiDelay(20, daily, now), Date.UTC(2026, 0, 6, 0, 1, 0) - now);
+  // futó várakozás alatt az ablak elejétől számolunk
+  assert.equal(apiDelay(10, { u15: 97, l15: 100, uDay: 200, lDay: 1000 }, now, now + 60000, 'window'), 60000);
+  assert.equal(apiDelay(5, null, now, now + 30000), 30000);
+});
+
+test('hátralévő idő: mért sebesség, várakozás és a későbbi lépések', async () => {
+  let ctx;
+  let release;
+  const job = createJob('eta-test', 'sync', (c) => {
+    ctx = c;
+    return new Promise((r) => { release = r; });
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(estimate(job), null, 'még nincs lépés');
+  ctx.expect([['phasePdf', 10], ['phaseLayout', 0]]);
+  ctx.phase('phasePhotoLists', 20);
+  job.phaseStartedAt -= 10000; // 10 mp alatt 10 elem → 1 mp/elem
+  ctx.tick(10);
+  const now = Date.now();
+  const base = estimate(job, now);
+  assert.ok(base > 0, 'van becslés');
+  // a hátralévő 10 elem ~ (10000 + 3*350)/13 ms/elem, plusz a PDF-lépés tapasztalati ideje
+  assert.ok(Math.abs(base - (10 * (11050 / 13) + 10 * 450)) < 50, String(base));
+  // a várakozás hozzáadódik, és nem rontja a mért sebességet
+  setWait(job, now + 120000, 'window');
+  noteRequest(job, { u15: 0, l15: 100, uDay: 0, lDay: 1000 });
+  assert.ok(Math.abs(estimate(job, now) - base - 120000) < 1500, String(estimate(job, now) - base));
+  // „most készítsd el” után nem várunk
+  job.skipApi = true;
+  assert.ok(Math.abs(estimate(job, now) - base) < 50);
+  // ismeretlen elemszámnál csak a várakozás és a már ismert lépések számítanak
+  job.skipApi = false;
+  job.upcoming = [];
+  ctx.phase('phaseList');
+  setWait(job, Date.now() + 60000, 'window');
+  assert.ok(Math.abs(estimate(job) - 60000) < 1000);
+  release({});
+  await new Promise((r) => setImmediate(r));
+  assert.equal(estimate(job), null, 'kész feladatnál nincs becslés');
 });

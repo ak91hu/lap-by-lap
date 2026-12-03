@@ -20,7 +20,7 @@ const { booksDir } = await import('../src/store.js');
 
 function fakeBook(athleteId, name) {
   fs.mkdirSync(booksDir(athleteId), { recursive: true });
-  fs.writeFileSync(path.join(booksDir(athleteId), name), '%PDF-1.7 fake');
+  fs.writeFileSync(path.join(booksDir(athleteId), name), '%PDF-1.7 fake\n%%EOF\n');
 }
 
 test('helyi mód: nyilvántartás, lista, megőrzés (BOOKS_KEEP, előnézet-lejárat)', async () => {
@@ -54,8 +54,11 @@ test('helyi mód: nyilvántartás, lista, megőrzés (BOOKS_KEEP, előnézet-lej
 test('helyi mód: metaadat nélküli régi PDF is listázódik; érvénytelen nevek elutasítva', async () => {
   const id = 32;
   fakeBook(id, 'regi-konyv-202501010000.pdf');
+  // megszakadt készítés maradéka: csonka PDF és .part fájl – egyik sem jelenik meg könyvként
+  fs.writeFileSync(path.join(booksDir(id), 'csonka-202501010000.pdf'), '%PDF-1.7 truncated');
+  fs.writeFileSync(path.join(booksDir(id), 'fut-202501010000.pdf.part'), '%PDF-1.7');
   const list = await storage.listBooks(id);
-  assert.equal(list.length, 1);
+  assert.deepEqual(list.map((b) => b.name), ['regi-konyv-202501010000.pdf']);
   assert.equal(list[0].remote, false);
   assert.equal(storage.validName('../x.pdf'), null);
   assert.equal(storage.validName('a b.pdf'), null);

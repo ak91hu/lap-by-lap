@@ -78,7 +78,7 @@ async function api(url, { method = 'GET', body, raw, headers = {} } = {}) {
     body: raw || (body ? JSON.stringify(body) : undefined),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -293,7 +293,8 @@ $('#sync').addEventListener('click', async () => {
     const { jobId } = await api('/api/sync', { method: 'POST' });
     const job = await runJob(jobId, (j) => {
       anim.set(j.done || 0);
-      $('#sync-status').textContent = j.waitUntil ? tr('prog.wait', { k: tr(`wait.${j.waitKind}`), t: countdown(j.waitUntil) }) : '';
+      paintWait($('#sync-wait'), j);
+      paintEta($('#sync-eta'), j, true);
     });
     await anim.finish(job.result.summary.count);
     renderSummary(job.result.summary);
@@ -305,7 +306,8 @@ $('#sync').addEventListener('click', async () => {
     anim.stop();
     showAlert(e.message);
   } finally {
-    $('#sync-status').textContent = '';
+    $('#sync-wait').hidden = true;
+    $('#sync-eta').hidden = true;
     setBusy(false);
   }
 });
@@ -374,7 +376,7 @@ $('#archive').addEventListener('change', async (e) => {
     });
     const job = await runJob(jobId, (j) => {
       bar.firstElementChild.style.width = j.total ? `${Math.round((j.done / j.total) * 100)}%` : '100%';
-      $('#archive-status').textContent = `${phaseLabel(j)}${j.total ? ` ${nf().format(j.done)} / ${nf().format(j.total)}` : ''}`;
+      statusLine($('#archive-status'), j);
     });
     state.status.archive = job.result;
     renderArchive();
@@ -700,14 +702,29 @@ function setBusy(b) {
   if (!b) updateFacts();
 }
 
+/** Átmeneti hiba (újraindul/deployol a szerver, megszakadt a hálózat): ilyenkor tovább próbálkozunk. */
+const transient = (e) => !e.status || e.status === 502 || e.status === 503 || e.status === 504;
+
 async function runJob(jobId, onUpdate) {
   state.jobId = jobId;
+  let failingSince = 0;
   try {
     for (;;) {
-      const j = await api(`/api/jobs/${jobId}`);
+      let j;
+      try {
+        j = await api(`/api/jobs/${jobId}`);
+        failingSince = 0;
+      } catch (e) {
+        failingSince ||= Date.now();
+        // a szerver újraindult: a memóriában futó feladat elveszett
+        if (e.status === 404) throw new Error(tr('err.restarted'));
+        if (!transient(e) || Date.now() - failingSince > 180000) throw new Error(e.status ? tr('err.restarted') : e.message);
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
+      }
       onUpdate?.(j);
       // Az előrehaladás a böngészőfülön is látszik, ha közben máshol vagy.
-      document.title = `${j.total ? `${Math.round((j.done / j.total) * 100)}%` : '…'} · ${tr('meta.title')}`;
+      document.title = `${j.total ? `${Math.round((j.done / j.total) * 100)}%` : '…'}${j.eta != null ? ` · ${fmtEta(j.eta)}` : ''} · ${tr('meta.title')}`;
       if (j.status === 'done') {
         notifyDone(j.kind, false);
         return j;
@@ -742,16 +759,150 @@ function countdown(until) {
 const phaseLabel = (j) => (j.phase ? tr(`phase.${j.phase}`, { n: j.queuePos }) : '…');
 
 function renderProgress(j) {
-  $('#progress').hidden = false;
+  const box = $('#progress');
+  box.hidden = false;
+  startFun();
   $('#progress-phase').textContent = phaseLabel(j);
   const bar = $('#progress-bar');
   bar.parentElement.classList.toggle('indeterminate', !j.total);
+  bar.parentElement.classList.toggle('live', Boolean(j.total) && !j.waitUntil);
   bar.style.width = j.total ? `${Math.round((j.done / j.total) * 100)}%` : '';
   $('#progress-count').textContent = j.total ? `${nf().format(j.done)} / ${nf().format(j.total)}` : '';
-  const w = $('#progress-wait');
-  w.hidden = !j.waitUntil;
-  if (j.waitUntil) $('#progress-wait-text').textContent = tr('prog.wait', { k: tr(`wait.${j.waitKind}`), t: countdown(j.waitUntil) });
+  paintWait($('#progress-wait'), j);
+  box.classList.toggle('waiting', !$('#progress-wait').hidden);
+  paintEta($('#progress-eta'), j);
   $('#skip').disabled = j.skipApi;
+}
+
+function hideProgress() {
+  $('#progress').hidden = true;
+  $('#progress').classList.remove('waiting');
+  stopFun();
+}
+
+// ------------------------------------------------------------------ élő visszaszámlálás + hátralévő idő
+
+const etaState = { id: null, end: 0 };
+
+/** A becslés végpontja (időbélyeg), simítva, hogy a kijelzés ne ugráljon lekérdezésről lekérdezésre. */
+function etaEnd(j) {
+  if (j.eta == null) return null;
+  const end = Date.now() + j.eta;
+  if (etaState.id !== j.id || Math.abs(end - etaState.end) > 60000) etaState.end = end;
+  else etaState.end += (end - etaState.end) * 0.35;
+  etaState.id = j.id;
+  return etaState.end;
+}
+
+function fmtEta(ms) {
+  if (ms == null) return tr('eta.calc');
+  if (ms <= 8000) return tr('eta.soon');
+  if (ms < 55000) return tr('eta.s', { n: Math.ceil(ms / 5000) * 5 });
+  if (ms < 3570000) return tr('eta.m', { n: Math.ceil(ms / 60000) });
+  const m = Math.round(ms / 60000);
+  return tr('eta.h', { h: Math.floor(m / 60), m: m % 60 });
+}
+
+/** Hátralévő idő; az elem ezután másodpercenként magától frissül (tickLive). */
+function paintEta(el, j, hideUnknown = false) {
+  const end = etaEnd(j);
+  el.classList.add('eta-live');
+  el.dataset.end = end ?? '';
+  el.hidden = hideUnknown && end === null;
+  tickLive();
+}
+
+/** Várakozás a Strava-keretre: fogyó gyűrű + visszaszámlálás (a „most készítsd el” után már nem várunk). */
+function paintWait(box, j) {
+  const until = j.waitUntil && !j.skipApi ? j.waitUntil : 0;
+  box.hidden = !until;
+  if (!until) return;
+  const ring = box.querySelector('.ring');
+  if (Number(ring.dataset.until) !== until) {
+    ring.dataset.until = until;
+    ring.dataset.from = Date.now();
+  }
+  box.querySelector('.wait-text').dataset.kind = j.waitKind;
+  tickLive();
+}
+
+/** Egysoros állapot (archívum, fotók): lépés, darabszám, várakozás és hátralévő idő. */
+function statusLine(el, j) {
+  const eta = document.createElement('span');
+  const parts = [`${phaseLabel(j)}${j.total ? ` ${nf().format(j.done)} / ${nf().format(j.total)}` : ''} · `, eta];
+  if (j.waitUntil && !j.skipApi) {
+    const w = Object.assign(document.createElement('span'), { className: 'wait-live' });
+    w.dataset.until = j.waitUntil;
+    w.dataset.kind = j.waitKind;
+    parts.push(' · ', w);
+  }
+  el.replaceChildren(...parts);
+  paintEta(eta, j);
+}
+
+function tickLive() {
+  const now = Date.now();
+  for (const ring of $$('.ring[data-until]')) {
+    const until = Number(ring.dataset.until);
+    const from = Number(ring.dataset.from);
+    const frac = until > from ? Math.max(0, until - now) / (until - from) : 0;
+    ring.querySelector('.ring-fg').style.strokeDashoffset = String(163.36 * (1 - frac));
+    ring.querySelector('.ring-t').textContent = countdown(until);
+    const text = ring.parentElement.querySelector('.wait-text');
+    text.textContent = tr('prog.wait', { k: tr(`wait.${text.dataset.kind}`), t: countdown(until) });
+  }
+  for (const el of $$('.wait-live')) el.textContent = tr('prog.wait', { k: tr(`wait.${el.dataset.kind}`), t: countdown(Number(el.dataset.until)) });
+  for (const el of $$('.eta-live')) el.textContent = tr('eta.left', { t: fmtEta(el.dataset.end ? Number(el.dataset.end) - now : null) });
+}
+setInterval(tickLive, 1000);
+
+// ------------------------------------------------------------------ unaloműző: váltakozó érdekességek
+
+const fun = { timer: 0, list: [], i: 0 };
+
+/** Személyes számok a könyvbe kerülő aktivitásokból, közéjük keverve általános érdekességek és tippek. */
+function funFacts() {
+  const acts = filtered();
+  const imperial = new FormData(form).get('units') === 'imperial';
+  const [k, u] = imperial ? [1609.344, 'mi'] : [1000, 'km'];
+  const f1 = new Intl.NumberFormat(state.lang === 'hu' ? 'hu-HU' : 'en-GB', { maximumFractionDigits: 1 });
+  const dist = acts.reduce((s, a) => s + (a[5] || 0), 0);
+  const mine = [];
+  if (dist > 0) {
+    mine.push(tr('fun.total', { n: nf().format(acts.length), d: nf().format(dist / k), u, m: f1.format(dist / 42195) }));
+    const earth = (dist / 40075000) * 100;
+    if (earth >= 1) mine.push(tr('fun.earth', { p: f1.format(earth) }));
+    const longest = acts.reduce((b, a) => ((a[5] || 0) > (b[5] || 0) ? a : b));
+    mine.push(tr('fun.longest', { name: longest[1], d: f1.format(longest[5] / k), u, date: fmtDate(longest[2]) }));
+  }
+  const photoActs = acts.filter((a) => a[6] > 0).length;
+  if (photoActs) mine.push(tr('fun.photos', { n: nf().format(photoActs) }));
+  const general = Array.from({ length: 10 }, (_, i) => tr(`fun.g${i + 1}`)).sort(() => Math.random() - 0.5);
+  const out = [];
+  while (mine.length || general.length) out.push(...[mine.shift(), general.shift(), general.shift()].filter(Boolean));
+  return out;
+}
+
+function showFact() {
+  const el = $('#progress-fact');
+  el.classList.add('out');
+  setTimeout(() => {
+    el.textContent = fun.list[fun.i++ % fun.list.length];
+    el.classList.remove('out');
+  }, fun.i ? 450 : 0);
+}
+
+function startFun() {
+  if (fun.timer) return;
+  fun.list = funFacts();
+  fun.i = 0;
+  showFact();
+  fun.timer = setInterval(showFact, 7000);
+}
+
+function stopFun() {
+  clearInterval(fun.timer);
+  fun.timer = 0;
 }
 
 $('#skip').addEventListener('click', async () => {
@@ -837,7 +988,7 @@ async function build(preview) {
   } catch (e) {
     showAlert(e.message);
   } finally {
-    $('#progress').hidden = true;
+    hideProgress();
     setBusy(false);
   }
 }
@@ -855,7 +1006,7 @@ async function resumeJob(j) {
   } catch (e) {
     showAlert(e.message);
   } finally {
-    $('#progress').hidden = true;
+    hideProgress();
     setBusy(false);
   }
 }
@@ -1119,8 +1270,7 @@ $('#photos-fetch').addEventListener('click', async () => {
     const { jobId } = await api('/api/photos/fetch', { method: 'POST' });
     const job = await runJob(jobId, (j) => {
       bar.firstElementChild.style.width = j.total ? `${Math.round((j.done / j.total) * 100)}%` : '100%';
-      const wait = j.waitUntil ? ` · ${tr('prog.wait', { k: tr(`wait.${j.waitKind}`), t: countdown(j.waitUntil) })}` : '';
-      $('#photos-status').textContent = `${phaseLabel(j)}${j.total ? ` ${nf().format(j.done)} / ${nf().format(j.total)}` : ''}${wait}`;
+      statusLine($('#photos-status'), j);
     });
     await loadPhotos();
     const r = job.result;

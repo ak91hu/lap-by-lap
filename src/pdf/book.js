@@ -90,10 +90,7 @@ export const TONES = {
  */
 export async function buildBook(args) {
   let marks = null;
-  if (args.options.toc !== false) {
-    const noop = { phase() {}, tick() {}, wait() {} };
-    ({ marks } = await renderBook({ ...args, ctx: noop, dry: true }));
-  }
+  if (args.options.toc !== false) ({ marks } = await renderBook({ ...args, dry: true }));
   return renderBook({ ...args, marks });
 }
 
@@ -104,7 +101,8 @@ async function renderBook({ entries, athlete, avatarFile, options, outFile, ctx,
   const ordered = options.order === 'desc' ? [...entries].reverse() : entries;
   const chapters = buildChapters(ordered, options.chapters, fmt);
 
-  ctx.phase('phasePdf', entries.length);
+  if (dry) ctx.phase('phaseLayout', entries.length);
+  else ctx.phase('phasePdf', entries.length);
   if (options.coverSpread) book.titlePage(entries);
   else await book.cover(entries, options.coverFile);
   if (options.dedication?.trim()) book.dedication(options.dedication.trim());
@@ -389,12 +387,17 @@ class Book {
     return p;
   }
 
+  /** Ideiglenes .part fájlba ír, és csak a teljes PDF kerül a végleges nevére: megszakadt készítésből nem marad sérült könyv. */
   pipeTo(file) {
-    const out = fs.createWriteStream(file);
+    const part = `${file}.part`;
+    const out = fs.createWriteStream(part);
     const p = new Promise((resolve, reject) => {
-      out.on('finish', resolve);
+      out.on('finish', () => fs.promises.rename(part, file).then(resolve, reject));
       out.on('error', reject);
       this.doc.on('error', reject);
+    }).catch((err) => {
+      fs.rmSync(part, { force: true });
+      throw err;
     });
     this.doc.pipe(out);
     return p;

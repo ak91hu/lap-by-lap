@@ -103,7 +103,6 @@
         <p class="muted" data-i18n="sync.lead"></p>
         <div class="row">
           <button type="button" id="sync" class="btn" data-i18n="sync.load"></button>
-          <span id="sync-status" class="muted small"></span>
         </div>
         <div class="sync-anim" id="sync-anim" hidden aria-live="polite">
           <svg viewBox="0 0 320 90" aria-hidden="true">
@@ -114,6 +113,13 @@
           </svg>
           <div class="sync-count"><b id="sync-n">0</b><span data-i18n="sync.loaded"></span></div>
           <p class="sync-msg" id="sync-msg"></p>
+          <p class="prog-eta" id="sync-eta" hidden></p>
+          <div id="sync-wait" class="wait" hidden>
+            <div class="wait-row">
+              <div class="ring" aria-hidden="true"><svg viewBox="0 0 64 64"><circle class="ring-bg" cx="32" cy="32" r="26"/><circle class="ring-fg" cx="32" cy="32" r="26"/><g class="ring-orbit"><circle cx="32" cy="6" r="3.5"/></g></svg><span class="ring-t"></span></div>
+              <div><p class="wait-title" data-i18n="wait.title"></p><p class="wait-text"></p></div>
+            </div>
+          </div>
         </div>
         <div id="summary" class="stats" hidden></div>
 
@@ -394,12 +400,31 @@
           <button type="button" id="build" class="btn btn-primary" data-i18n="panel.build"></button>
         </div>
 
-        <div id="progress" class="progress" hidden>
+        <div id="progress" class="progress" hidden aria-live="polite">
+          <svg class="prog-scene" viewBox="0 0 320 124" aria-hidden="true">
+            <path class="ps-page" d="M160 24 Q100 12 36 20 V100 Q100 92 160 104 Z"/>
+            <path class="ps-page" d="M160 24 Q220 12 284 20 V100 Q220 92 160 104 Z"/>
+            <rect class="ps-line" x="50" y="34" width="90" height="5" rx="2.5"/>
+            <rect class="ps-line" x="50" y="46" width="78" height="4" rx="2"/>
+            <rect class="ps-line" x="50" y="56" width="84" height="4" rx="2"/>
+            <rect class="ps-line" x="50" y="66" width="60" height="4" rx="2"/>
+            <rect class="ps-photo" x="174" y="30" width="96" height="44" rx="3"/>
+            <path class="ps-mtn" d="M178 74 L204 48 L218 60 L236 40 L266 74 Z"/>
+            <circle class="ps-sun" cx="252" cy="40" r="5"/>
+            <path class="ps-route" d="M178 90 C 196 78, 206 96, 222 86 S 250 78, 268 88"/>
+            <path class="ps-flip" d="M160 24 Q220 12 284 20 V100 Q220 92 160 104 Z"/>
+            <path class="ps-ground" d="M8 118 L52 112 L88 116 L128 106 L170 112 L214 102 L256 110 L312 104"/>
+            <circle class="ps-runner" r="5"/>
+          </svg>
           <p class="label" id="progress-phase"></p>
           <div class="bar"><div id="progress-bar"></div></div>
-          <p id="progress-count" class="small muted"></p>
+          <div class="prog-meta"><span id="progress-count" class="small muted"></span><span id="progress-eta" class="prog-eta"></span></div>
+          <p class="prog-fact" id="progress-fact"></p>
           <div id="progress-wait" class="wait" hidden>
-            <p id="progress-wait-text"></p>
+            <div class="wait-row">
+              <div class="ring" aria-hidden="true"><svg viewBox="0 0 64 64"><circle class="ring-bg" cx="32" cy="32" r="26"/><circle class="ring-fg" cx="32" cy="32" r="26"/><g class="ring-orbit"><circle cx="32" cy="6" r="3.5"/></g></svg><span class="ring-t"></span></div>
+              <div><p class="wait-title" data-i18n="wait.title"></p><p class="wait-text"></p></div>
+            </div>
             <button type="button" id="skip" class="btn btn-small" data-i18n="prog.skip"></button>
             <p class="small" data-i18n="prog.skipHint"></p>
           </div>

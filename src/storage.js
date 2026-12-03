@@ -93,11 +93,29 @@ export async function listBooks(athleteId) {
       seen.add(m.name);
     }
   }
+  for (const n of names.filter((x) => x.endsWith('.pdf.part'))) {
+    // megszakadt (pl. újraindult szerver alatti) készítés maradéka
+    const st = await fs.stat(path.join(dir, n)).catch(() => null);
+    if (st && Date.now() - st.mtimeMs > 3600e3) await fs.rm(path.join(dir, n), { force: true });
+  }
   for (const n of names.filter((x) => x.endsWith('.pdf') && !seen.has(x))) {
     const st = await fs.stat(path.join(dir, n)).catch(() => null);
-    if (st) out.push({ name: n, size: st.size, createdAt: st.mtimeMs, remote: false, preview: n.startsWith('preview-'), build: n.replace(/(-cover)?\.pdf$/, '') });
+    if (st && (await complete(path.join(dir, n), st.size))) out.push({ name: n, size: st.size, createdAt: st.mtimeMs, remote: false, preview: n.startsWith('preview-'), build: n.replace(/(-cover)?\.pdf$/, '') });
   }
   return out.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Ép-e a PDF (a végén ott a %%EOF)? A régi, megszakadt készítésekből maradt csonka fájlokat kihagyjuk. */
+async function complete(file, size) {
+  const fh = await fs.open(file, 'r').catch(() => null);
+  if (!fh) return false;
+  try {
+    const len = Math.min(size, 1024);
+    const { buffer } = await fh.read(Buffer.alloc(len), 0, len, size - len);
+    return buffer.toString('latin1').includes('%%EOF');
+  } finally {
+    await fh.close();
+  }
 }
 
 export async function getBook(athleteId, name) {

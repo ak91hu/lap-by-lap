@@ -273,6 +273,47 @@ label.inline { display: inline-flex; align-items: center; gap: 8px; font-size: .
 .wait { margin-top: 12px; padding: 12px 14px; background: var(--warn-bg); border: 1px solid #EEDDA9; border-radius: 12px; color: var(--warn); font-size: .88rem; }
 .wait .btn { margin: 8px 0 6px; border-color: var(--warn); color: var(--warn); }
 .wait .btn:hover { background: var(--warn); color: #fff; }
+
+/* várakozás a Strava-keretre: fogyó gyűrű keringő ponttal, másodpercenként frissülő visszaszámlálással */
+.wait-row { display: flex; align-items: center; gap: 14px; text-align: left; }
+.wait-row p { margin: 0; }
+.wait-title { font-weight: 600; margin-bottom: 2px !important; }
+.ring { position: relative; width: 64px; height: 64px; flex: none; animation: breathe 3s ease-in-out infinite; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.ring-bg { fill: none; stroke: #EEDDA9; stroke-width: 6; }
+.ring-fg { fill: none; stroke: var(--warn); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 163.36; stroke-dashoffset: 0; transition: stroke-dashoffset 1s linear; }
+.ring-orbit { transform-origin: 32px 32px; animation: spin 2.4s linear infinite; }
+.ring-orbit circle { fill: var(--warn); stroke: var(--warn-bg); stroke-width: 2; }
+.ring-t { position: absolute; inset: 0; display: grid; place-items: center; font: 600 .74rem/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--warn); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 50% { transform: scale(1.05); } }
+.sync-anim .wait { margin-top: 12px; }
+
+/* könyvkészítés: lapozódó könyv, kirajzolódó útvonal, futó pont + váltakozó érdekességek */
+.progress { padding: 16px 16px 14px; border-radius: 14px; background: linear-gradient(180deg, var(--accent-tint), transparent 70%); border: 1px solid var(--hair); }
+.prog-scene { display: block; width: min(100%, 340px); height: auto; margin: 0 auto 4px; overflow: visible; transition: opacity .4s; }
+.ps-page { fill: var(--card); stroke: var(--hair); stroke-width: 1.5; }
+.ps-line { fill: var(--hair); }
+.ps-photo { fill: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.ps-mtn { fill: color-mix(in srgb, var(--accent) 45%, var(--card)); }
+.ps-sun { fill: var(--accent); animation: psSun 3.6s ease-in-out infinite; }
+.ps-route { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 110; stroke-dashoffset: 110; animation: psDraw 3.6s ease-in-out infinite; }
+.ps-flip { fill: var(--card); stroke: var(--hair); stroke-width: 1.5; transform-origin: 160px 64px; animation: psFlip 3.6s ease-in-out infinite; filter: drop-shadow(0 2px 3px rgba(40,30,20,.12)); }
+.ps-ground { fill: none; stroke: var(--hair); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2 7; }
+.ps-runner { fill: var(--accent); stroke: #fff; stroke-width: 2.5; offset-path: path('M8 118 L52 112 L88 116 L128 106 L170 112 L214 102 L256 110 L312 104'); offset-rotate: 0deg; animation: psRun 7.2s linear infinite; filter: drop-shadow(0 2px 3px rgba(0,0,0,.25)); }
+@keyframes psFlip { 0%, 8% { transform: scaleX(1); opacity: 0; } 14% { opacity: 1; } 50% { transform: scaleX(-1); opacity: 1; } 62%, 100% { transform: scaleX(-1); opacity: 0; } }
+@keyframes psDraw { 0%, 50% { stroke-dashoffset: 110; } 85%, 100% { stroke-dashoffset: 0; } }
+@keyframes psSun { 50% { transform: translateY(-3px); } }
+@keyframes psRun { 0% { offset-distance: 0%; } 100% { offset-distance: 100%; } }
+.progress.waiting .prog-scene { opacity: .45; }
+.progress.waiting .prog-scene * { animation-play-state: paused; }
+.prog-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.prog-eta { margin: 0; font-weight: 600; font-size: .88rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.sync-anim .prog-eta { margin-top: 6px; }
+.prog-fact { margin: 10px 0 0; min-height: 2.8em; font-size: .86rem; color: var(--ink-2); transition: opacity .45s ease, transform .45s ease; }
+.prog-fact.out { opacity: 0; transform: translateY(4px); }
+.bar.live div { background-image: linear-gradient(45deg, rgba(255,255,255,.22) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.22) 50%, rgba(255,255,255,.22) 75%, transparent 75%); background-size: 16px 16px; animation: stripes .8s linear infinite; }
+@keyframes stripes { to { background-position: 16px 0; } }
 .result { margin-top: 18px; border-top: 1px solid var(--hair); padding-top: 16px; }
 .result h3 { margin-bottom: 10px; }
 .file { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid #F3EFE8; }
