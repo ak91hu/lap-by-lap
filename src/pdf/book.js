@@ -83,12 +83,45 @@ export const TONES = {
 
 // ====================================================================== belépési pontok
 
+// Emojik (és összetevőik: bőrszín, ZWJ, változatjelölő, zászló-betűk): a betűkészletekben nincsenek, a PDF-ben
+// üres téglalapként jelennének meg, ezért kihagyjuk őket. A ©, ® és ™ marad.
+const EMOJI = /[ \t]*(?:(?![©®™])\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u{1F3FB}-\u{1F3FF}\u200D\uFE0E\uFE0F\u20E3])+/gu;
+
+export function stripEmoji(text) {
+  if (typeof text !== 'string' || !text.match(EMOJI)) return text;
+  return text
+    .replace(EMOJI, ' ')
+    .replace(/\( *\)|\[ *\]/g, '')
+    .replace(/ +([.,!?;:)\]}])/g, '$1')
+    .replace(/([(\[{]) +/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^[ \t]+|[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** A felhasználói szövegek emojik nélkül (aktivitásnevek, leírások, képaláírások, címek, ajánlás). */
+function cleanInput({ entries, athlete, options }) {
+  const o = { ...options };
+  for (const k of ['title', 'subtitle', 'dedication', 'afterword']) o[k] = stripEmoji(o[k]);
+  return {
+    options: o,
+    athlete: athlete && { ...athlete, firstname: stripEmoji(athlete.firstname), lastname: stripEmoji(athlete.lastname) },
+    entries: entries.map((e) => ({
+      ...e,
+      activity: { ...e.activity, name: stripEmoji(e.activity.name), description: stripEmoji(e.activity.description) },
+      photos: e.photos.map((p) => (p.caption ? { ...p, caption: stripEmoji(p.caption) } : p)),
+    })),
+  };
+}
+
 /**
  * Kétmenetes tördelés: az első („száraz”) menet képfeldolgozás nélkül kiszámolja az oldalszámokat
  * a tartalomjegyzékhez, a második elkészíti a valódi PDF-et. A tördelés determinisztikus
  * (csak a képek méretadataitól függ), így a két menet oldalszámai megegyeznek.
  */
 export async function buildBook(args) {
+  args = { ...args, ...cleanInput(args) };
   let marks = null;
   if (args.options.toc !== false) ({ marks } = await renderBook({ ...args, dry: true }));
   return renderBook({ ...args, marks });
@@ -101,8 +134,10 @@ async function renderBook({ entries, athlete, avatarFile, options, outFile, ctx,
   const ordered = options.order === 'desc' ? [...entries].reverse() : entries;
   const chapters = buildChapters(ordered, options.chapters, fmt);
 
-  if (dry) ctx.phase('phaseLayout', entries.length);
-  else ctx.phase('phasePdf', entries.length);
+  // Csak a fotós aktivitások számítanak elemnek: a többi szinte azonnal kész, az ETA-t torzítaná.
+  const work = entries.filter((e) => e.photos.length).length;
+  if (dry) ctx.phase('phaseLayout', work);
+  else ctx.phase('phasePdf', work);
   if (options.coverSpread) book.titlePage(entries);
   else await book.cover(entries, options.coverFile);
   if (options.dedication?.trim()) book.dedication(options.dedication.trim());
@@ -122,9 +157,10 @@ async function renderBook({ entries, athlete, avatarFile, options, outFile, ctx,
     }
     const rest = [];
     for (const e of ch.list) {
-      if (e.photos.length) await book.activity(e, highlights.has(e.activity.id));
-      else rest.push(e);
-      ctx.tick();
+      if (e.photos.length) {
+        await book.activity(e, highlights.has(e.activity.id));
+        ctx.tick();
+      } else rest.push(e);
     }
     if (rest.length && options.listNoPhoto !== false) book.logList(rest, ch.title);
   }
@@ -137,7 +173,9 @@ async function renderBook({ entries, athlete, avatarFile, options, outFile, ctx,
 }
 
 /** Borító-terítő (hátsó borító + gerinc + első borító) a kötészethez, 3 mm kifutóval. */
-export async function buildCoverSpread({ entries, athlete, options, outFile, fmt, images, pages }) {
+export async function buildCoverSpread(args) {
+  const { outFile, fmt, images, pages } = args;
+  const { entries, athlete, options } = cleanInput(args);
   const size = PAGE_SIZES[options.pageSize] || PAGE_SIZES.a4;
   const caliper = PAPER_CALIPER[options.paper] ?? PAPER_CALIPER.standard;
   const spineMm = options.spineMm > 0 ? options.spineMm : Math.max(2, Math.round((pages / 2) * caliper * 10) / 10);
@@ -1018,14 +1056,13 @@ class Book {
     const list = ch.list;
     const acts = list.map((e) => e.activity);
     this.chapter = ch.title;
-    if (!this.isRight(this.pageNo + 1)) {
-      const best = pickCoverPhoto(list, this.tw / this.th);
+    // Fotó nélkül nincs üres bal oldal: a nyitó ilyenkor bal oldalon kezdődik.
+    const opener = this.isRight(this.pageNo + 1) ? null : pickCoverPhoto(list, this.tw / this.th);
+    if (opener) {
       this.newPage({ footer: false });
-      if (best) {
-        const b = this.bleed;
-        await this.coverImage(best.file, -b, -b, this.tw + 2 * b, this.th + 2 * b);
-        this.photoCount++;
-      }
+      const b = this.bleed;
+      await this.coverImage(opener.file, -b, -b, this.tw + 2 * b, this.th + 2 * b);
+      this.photoCount++;
     }
     let y = this.newPage({ bg: this.tintBg });
     this.marks.years[ch.key] = this.pageNo;
@@ -1095,8 +1132,6 @@ class Book {
         const b = this.bleed;
         await this.coverImage(best.file, -b, -b, this.tw + 2 * b, this.th + 2 * b);
         this.photoCount++;
-      } else {
-        this.newPage({ footer: false });
       }
     }
     let y = this.newPage({ bg: this.tintBg });

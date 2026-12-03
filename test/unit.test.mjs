@@ -222,14 +222,17 @@ test('hátralévő idő: mért sebesség, várakozás és a későbbi lépések'
   await new Promise((r) => setImmediate(r));
   assert.equal(estimate(job), null, 'még nincs lépés');
   ctx.expect([['phasePdf', 10], ['phaseLayout', 0]]);
-  ctx.phase('phasePhotoLists', 20);
-  job.phaseStartedAt -= 10000; // 10 mp alatt 10 elem → 1 mp/elem
+  ctx.phase('phasePhotoLists', 21);
+  job.phaseStartedAt -= 60000; // az előkészítés ideje nem számít bele
+  assert.ok(Math.abs(estimate(job) - (21 * 350 + 10 * 2500)) < 50, 'első elem előtt a tapasztalati érték');
+  ctx.tick();
+  job.phaseStartedAt -= 10000; // az első elem után 10 mp alatt 10 elem → 1 mp/elem
   ctx.tick(10);
   const now = Date.now();
   const base = estimate(job, now);
   assert.ok(base > 0, 'van becslés');
   // a hátralévő 10 elem ~ (10000 + 3*350)/13 ms/elem, plusz a PDF-lépés tapasztalati ideje
-  assert.ok(Math.abs(base - (10 * (11050 / 13) + 10 * 450)) < 50, String(base));
+  assert.ok(Math.abs(base - (10 * (11050 / 13) + 10 * 2500)) < 50, String(base));
   // a várakozás hozzáadódik, és nem rontja a mért sebességet
   setWait(job, now + 120000, 'window');
   noteRequest(job, { u15: 0, l15: 100, uDay: 0, lDay: 1000 });

@@ -24,6 +24,7 @@ const state = {
   coverRef: null, // a borító forrásfotója a saját fotók közül
   advanced: false, // részletes beállítások láthatók
   settingsReady: false, // a mentett beállítások betöltése után kezdünk menteni
+  result: null, // az utolsó kész könyv eredménye (nyelvváltáskor újrarajzoljuk)
 };
 
 const SIZE_MM = { a4: [210, 297], a4l: [297, 210], sq21: [210, 210], sq30: [300, 300], a5: [148, 210] };
@@ -32,7 +33,10 @@ const SIZE_MM = { a4: [210, 297], a4l: [297, 210], sq21: [210, 210], sq30: [300,
 
 function tr(key, vars = {}) {
   const s = STRINGS[state.lang]?.[key] ?? STRINGS.en[key] ?? key;
-  return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
+  // {n|egyes|többes}: angol egyes/többes szám a szám értéke szerint
+  return s
+    .replace(/\{(\w+)\|([^|}]*)\|([^}]*)\}/g, (_, k, one, many) => (String(vars[k]).replace(/\D/g, '') === '1' ? one : many))
+    .replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 }
 const nf = () => new Intl.NumberFormat(state.lang === 'hu' ? 'hu-HU' : 'en-GB', { maximumFractionDigits: 0 });
 const fmtDate = (iso) => new Intl.DateTimeFormat(state.lang === 'hu' ? 'hu-HU' : 'en-GB', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(iso));
@@ -66,6 +70,7 @@ async function setLang(lang) {
     renderPhotoStatus();
     renderPhotoGroups();
   }
+  if (state.result && !$('#result').hidden) renderResult(state.result);
   updateAll();
 }
 
@@ -1030,6 +1035,7 @@ function el(tag, props = {}, ...kids) {
 
 function renderResult(r) {
   const box = $('#result');
+  state.result = r;
   box.hidden = false;
   box.replaceChildren(el('h3', { textContent: r.preview ? tr('res.previewTitle') : tr('res.title') }));
   for (const f of r.files) {
@@ -1045,7 +1051,7 @@ function renderResult(r) {
   const warns = [];
   if (r.skipped) warns.push(tr('res.skipped'));
   if (r.failedPhotos) warns.push(tr('res.failed', { n: r.failedPhotos }));
-  if (r.lowResCount) warns.push(`${tr('res.lowres', { n: r.lowResCount })} ${r.lowRes.slice(0, 5).map((x) => `${x.page}. (${x.dpi} DPI)`).join(', ')}`);
+  if (r.lowResCount) warns.push(`${tr('res.lowres', { n: r.lowResCount })} ${r.lowRes.slice(0, 5).map((x) => tr('res.lowresItem', { p: x.page, d: x.dpi })).join(', ')}`);
   if (warns.length) box.append(el('ul', { className: 'warnlist' }, ...warns.map((w) => el('li', { textContent: w }))));
   if (r.preflight && !r.preview) {
     const p = r.preflight;

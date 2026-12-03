@@ -426,7 +426,7 @@ app.post('/api/book', requireAuth, express.json({ limit: '2mb' }), async (req, r
   startJob(req, res, opts.preview ? 'preview' : 'book', async (ctx) => {
     const client = makeClient(athleteId, tokens, ctx.job);
     // A tördelés a leghosszabb, előre ismert méretű lépés: a hátralévő időbe az elejétől beleszámít.
-    const n = selected.length;
+    const n = selected.filter((a) => a.total_photo_count > 0).length;
     ctx.expect([['phaseLayout', opts.toc !== false ? n : 0], ['phasePdf', n], ['phaseUpload', remoteEnabled() && !opts.preview ? 1 : 0]]);
     const athlete = (await loadAthlete(athleteId)) || { id: athleteId };
     const units = opts.units === 'auto' ? (athlete.measurement_preference === 'feet' ? 'imperial' : 'metric') : opts.units;

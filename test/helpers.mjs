@@ -356,14 +356,19 @@ export async function inspectPdf(fileOrBuf) {
   const doc = m.Document.openDocument(buf, 'application/pdf');
   const pages = doc.countPages();
   const text = [];
-  for (let i = 0; i < pages; i++) text.push(doc.loadPage(i).toStructuredText().asText());
+  const blank = []; // se szöveg, se kép (pl. csak háttérszín)
+  for (let i = 0; i < pages; i++) {
+    const st = doc.loadPage(i).toStructuredText('preserve-images');
+    text.push(st.asText());
+    if (!JSON.parse(st.asJSON()).blocks.length) blank.push(i + 1);
+  }
   const pdfDoc = doc.asPDF();
   const first = pdfDoc ? pdfDoc.findPage(0) : null;
   const box = (k) => {
     const v = first?.get(k);
     return v && v.isArray() ? [0, 1, 2, 3].map((i) => v.get(i).asNumber()) : null;
   };
-  return { pages, text, mediaBox: box('MediaBox'), trimBox: box('TrimBox'), bleedBox: box('BleedBox'), head: buf.subarray(0, 8).toString('latin1') };
+  return { pages, text, blank, mediaBox: box('MediaBox'), trimBox: box('TrimBox'), bleedBox: box('BleedBox'), head: buf.subarray(0, 8).toString('latin1') };
 }
 
 export const ctxStub = () => {

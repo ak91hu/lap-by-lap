@@ -83,6 +83,7 @@ export function createJob(owner, kind, run) {
     phaseStartedAt: null,
     phaseWaitMs: 0,
     phaseCalls: 0,
+    phaseBase: null,
     apiCalls: 0,
     usage: null,
     waitUntil: null,
@@ -106,11 +107,8 @@ export function createJob(owner, kind, run) {
       job.phaseStartedAt = Date.now();
       job.phaseWaitMs = 0;
       job.phaseCalls = job.apiCalls;
-      const up = job.upcoming.find((u) => u[0] === key);
-      if (up) {
-        up[1] -= total;
-        if (up[1] <= 0) job.upcoming.splice(job.upcoming.indexOf(up), 1);
-      }
+      job.phaseBase = null;
+      job.upcoming = job.upcoming.filter((u) => u[0] !== key);
     },
     /** A későbbi, már ismert méretű lépések ([kulcs, darab]) – a hátralévő idő becsléséhez. */
     expect(list) {
@@ -118,6 +116,14 @@ export function createJob(owner, kind, run) {
     },
     tick(n = 1) {
       job.done += n;
+      // A sebességet az első kész elemtől mérjük: az előkészítés (pl. borító, áttekintő oldalak) ne torzítson.
+      if (job.phaseBase === null) {
+        const now = Date.now();
+        job.phaseBase = job.done;
+        job.phaseStartedAt = now;
+        job.phaseWaitMs = Math.max(0, (job.waitUntil || 0) - now);
+        job.phaseCalls = job.apiCalls;
+      }
     },
     wait(until, kind) {
       setWait(job, until, kind);
@@ -170,7 +176,7 @@ export function getJob(id, owner) {
 }
 
 export function publicJob(job) {
-  const { owner, upcoming, phaseStartedAt, phaseWaitMs, phaseCalls, apiCalls, usage, ...rest } = job;
+  const { owner, upcoming, phaseStartedAt, phaseWaitMs, phaseCalls, phaseBase, apiCalls, usage, ...rest } = job;
   return { ...rest, eta: estimate(job) };
 }
 
@@ -181,7 +187,7 @@ const API_PHASES = new Set(['phasePhotoLists', 'phaseDetails', 'phaseStreams']);
 // Elemenkénti kiinduló időigény (ms); a befejezett lépések mért értékei folyamatosan pontosítják.
 const rates = new Map(Object.entries({
   phasePhotoLists: 350, phaseImages: 250, phaseDetails: 350, phaseStreams: 350, phaseWeather: 250,
-  phaseLayout: 40, phasePdf: 450, phaseUpload: 1500, phaseArchivePhotos: 40, phaseArchiveTracks: 30,
+  phaseLayout: 250, phasePdf: 2500, phaseUpload: 1500, phaseArchivePhotos: 40, phaseArchiveTracks: 30,
 }));
 
 /** Várakozás beállítása; a lépés saját munkaidejéből a várakozást kivonjuk. */
@@ -204,9 +210,12 @@ function activeMs(job, now) {
   return now - job.phaseStartedAt - (job.phaseWaitMs - waitLeft);
 }
 
+/** Az első kész elem óta elkészült elemek száma (ezekre vonatkozik a mért idő). */
+const measured = (job) => (job.phaseBase === null ? 0 : job.done - job.phaseBase);
+
 function learn(job) {
-  if (!job.phase || !job.phaseStartedAt || job.done < 3 || !rates.has(job.phase)) return;
-  const per = activeMs(job, Date.now()) / job.done;
+  if (!job.phase || !job.phaseStartedAt || measured(job) < 3 || !rates.has(job.phase)) return;
+  const per = activeMs(job, Date.now()) / measured(job);
   if (per > 0 && Number.isFinite(per)) rates.set(job.phase, rates.get(job.phase) * 0.7 + per * 0.3);
 }
 
@@ -245,13 +254,14 @@ export function estimate(job, now = Date.now()) {
   if (!job.total) return waitLeft || upcoming ? Math.round(waitLeft + upcoming) : null;
   const left = Math.max(0, job.total - job.done);
   const known = rates.get(job.phase);
-  const active = Math.max(0, activeMs(job, now));
+  const m = measured(job);
+  const active = m ? Math.max(0, activeMs(job, now)) : 0;
   // Az elején a tapasztalati értékre támaszkodunk, ahogy fogynak az elemek, egyre inkább a mért sebességre.
-  const per = known !== undefined ? (active + known * 3) / (job.done + 3) : job.done >= 2 ? active / job.done : null;
+  const per = known !== undefined ? (active + known * 3) / (m + 3) : m >= 2 ? active / m : null;
   if (per === null) return null;
   let wait = waitLeft;
   if (API_PHASES.has(job.phase) && !job.skipApi && job.usage) {
-    const callsPer = job.done ? (job.apiCalls - job.phaseCalls) / job.done : 1;
+    const callsPer = m ? (job.apiCalls - job.phaseCalls) / m : 1;
     wait = apiDelay(Math.round(left * callsPer), job.usage, now, job.waitUntil || 0, job.waitKind);
   }
   return Math.round(left * per + wait + upcoming);

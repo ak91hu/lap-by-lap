@@ -63,6 +63,23 @@ test('alapkönyv: borító, tartalomjegyzék, évnyitók, aktivitások, 4-gyel o
   assert.ok(rep.preflight && rep.preflight.pagesDivisibleBy4);
 });
 
+test('nincs üres oldal (fotó nélküli év is) és az emojik kimaradnak', async () => {
+  const noPhotoYear = baseEntries.filter((e) => !e.photos.length).slice(0, 3).map((e, i) => ({
+    ...e,
+    activity: { ...e.activity, id: 990000 + i, start_date: `2019-05-0${i + 1}T08:00:00Z`, start_date_local: `2019-05-0${i + 1}T08:00:00Z` },
+  }));
+  const entries = [...noPhotoYear, ...baseEntries].map((e, i) => (i === noPhotoYear.length
+    ? { ...e, activity: { ...e.activity, name: 'Reggeli futás 🏃‍♂️🔥 (😀) a hegyen', description: 'Szép nap ☀️! Köszi 👍🏻' } }
+    : e));
+  for (const yearPages of [true, false]) {
+    const { pdf } = await build({ entries, yearPages, chapters: 'year' }, `blank-${yearPages}`);
+    assert.deepEqual(pdf.blank, [], `üres oldalak: ${pdf.blank}`);
+    const all = pdf.text.join('\n');
+    assert.match(all, /Reggeli futás a hegyen/);
+    assert.doesNotMatch(all, /\p{Extended_Pictographic}|�|️/u);
+  }
+});
+
 for (const layout of ['magazine', 'gallery', 'journal']) {
   for (const tone of ['white', 'cream', 'night']) {
     test(`elrendezés: ${layout} · ${tone}`, async () => {
