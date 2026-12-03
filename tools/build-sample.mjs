@@ -269,7 +269,7 @@ for (const lang of ['hu', 'en']) {
       afterword: lang === 'hu'
         ? 'Tizenegy kaland, hetvenöt edzés és rengeteg emlék. Köszönöm a társaságot minden hajnali induláson és ködös gerincen. Jövőre még több kilométer!'
         : 'Eleven adventures, seventy-five workouts and countless memories. Thank you for the company on every early start and misty ridge. More miles next year!',
-      pageSize: 'a4', theme: 'sunrise', typeface: 'classic', layout: 'magazine', tone: 'white', privacyMeters: 0,
+      niche: 'trail', pageSize: 'a4', theme: 'sunrise', typeface: 'classic', layout: 'magazine', tone: 'white', privacyMeters: 0,
       bleed: false, cropMarks: false, padToFour: true, toc: true,
     },
     outFile: pdf,

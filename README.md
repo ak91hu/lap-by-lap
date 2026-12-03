@@ -90,6 +90,24 @@ In API-only mode the app respects both the 15-minute and the daily rate limits, 
 - **Weather at the start** of each photo activity (temperature and sky, e.g. *4 °C · fog*) from the free [Open-Meteo](https://open-meteo.com/) historical API. Only the start point rounded to about 10 km and the date are sent, results are cached per activity, and indoor/virtual activities are skipped.
 - **QR code next to each activity title** that opens the activity on Strava: scan the printed page to get back to the map, the kudos and the video.
 
+### 🏔️ Niche editions: a book that speaks your sport
+
+The book detects your main sport (the one with at least 45% of your moving time) or lets you pick it, and becomes a **runner's, trail, road cycling, gravel & MTB, hiking, snow, swim or paddle edition**:
+
+- **Milestones in the sport's own language** on the overview and every chapter opener: 10 km+ runs, half marathons and marathons, fastest 10 km+ pace; 100 km+ and 200 km+ rides; *Everests climbed*; 1000 m+ days; steepest outing; *Channel crossings* for swimmers and paddlers. Every milestone with an activity behind it links to its page.
+- **Badges** on activity pages and in the table of contents: *Half marathon*, *Marathon*, *Ultra*, *100 km+*, *1000 m+ climbed*, *Ironman distance* …
+- **Stats in the order that matters** for the sport, plus **climb rate** (m/km) in the mountain editions, whose monthly chart shows elevation gain instead of distance.
+- **A signature pattern**: contour lines (trail, hiking, gravel, snow), athletics track lanes (running), race stripes (road cycling) or waves (swim, paddle) on the cover, title page and chapter openers. Patterns are decoration only; maps and profiles always show just your real data.
+
+Pick **General** to switch it off.
+
+### 💻 Made for screens too
+
+- **Clickable table of contents**, and every running head jumps back to it.
+- Records, milestones and the *moments* photos on chapter openers jump to the activity's page; the **QR codes are clickable** links to Strava.
+- Bookmarks (outline) by chapter and activity, and the PDF opens as a **book spread** (cover alone, then left–right pages).
+- Title, author, subject and keywords in the PDF metadata, so the file is findable in any library app.
+
 ### 🗓️ Year in review
 
 Training calendar heatmap, monthly distance chart, records (longest distance, most elevation, longest streak …), proportional sport bars by moving time, and an **"Every route"** poster page with all your routes of the year.
@@ -114,7 +132,7 @@ Table of contents with exact page numbers (two-pass layout), classic running hea
 |---|---|
 | **Look** | 3 layouts · 3 paper tones (white, cream, night) · 4 typefaces (classic, modern, sporty, elegant) · 5 colour themes plus your own club colour · 5 page sizes (A4 portrait/landscape, 21 cm and 30 cm square, A5) |
 | **Structure** | Chapters by year, season, month or sport (or none) · chronological or reverse order · table of contents · year pages · route poster |
-| **Content** | Pick the stats to show (distance, time, elevation, pace, weather, heart rate, power, calories, highest point, kudos) · ★ favourites get the hero treatment · max photos per activity · leave single photos out · captions and descriptions on/off · maps and elevation on/off · weather and QR codes on/off |
+| **Content** | Niche edition (auto or by sport) · pick the stats to show (distance, time, elevation, pace, climb rate, weather, heart rate, power, calories, highest point, kudos) · ★ favourites get the hero treatment · max photos per activity · leave single photos out · captions and descriptions on/off · maps and elevation on/off · weather and QR codes on/off |
 | **Cover** | Any of your own Strava photos with one click, an uploaded image, or a route-art cover · title position · subtitle |
 | **Extras** | Dedication, afterword, blank notes pages |
 | **Filters** | Date range, sports, exclude private, commute or indoor/virtual activities, minimum distance, hand-pick single activities |

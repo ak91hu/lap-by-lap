@@ -3,6 +3,7 @@
 // oldalszám, borító-terítő) ténylegesen megjelennek.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { tmpDir, seedAthlete, ctxStub, inspectPdf } from './helpers.mjs';
 
@@ -166,4 +167,55 @@ test('üres fotójú aktivitások: csak napló-lista, nem dől el', async () => 
   const { rep } = await build({ entries }, 'nophotos');
   assert.ok(rep.pages >= 4);
   assert.equal(rep.photos, 0);
+});
+
+test('sportág-kiadás felismerése: fő sportág a mozgásidő alapján, terep a meredekségből, kézi és kikapcsolt mód', async () => {
+  const { detectNiche, milestones, badge } = await import('../src/pdf/niche.js');
+  const act = (type, km, up = 0, h = 1) => ({ sport_type: type, distance: km * 1000, total_elevation_gain: up, moving_time: h * 3600, average_speed: (km * 1000) / (h * 3600), start_date_local: '2025-05-01T08:00:00Z' });
+  assert.equal(detectNiche([act('Run', 10), act('Run', 12), act('Ride', 40)]), 'run');
+  assert.equal(detectNiche([act('Run', 10, 400), act('TrailRun', 20, 900, 3)]), 'trail');
+  assert.equal(detectNiche([act('GravelRide', 80, 900, 4), act('Run', 10)]), 'offroad');
+  assert.equal(detectNiche([act('Run', 10), act('Ride', 30), act('Swim', 2), act('Yoga', 0)]), null, 'vegyes: nincs kiadás');
+  assert.equal(detectNiche([act('Run', 10)], 'swim'), 'swim');
+  assert.equal(detectNiche([act('Run', 10)], 'off'), null);
+  assert.equal(detectNiche([act('Run', 10)], 'constructor'), 'run', 'prototípus-kulcs nem kiadás');
+  const fmt = new Fmt('hu', 'metric');
+  const ms = milestones('run', [act('Run', 21.1, 0, 2), act('Run', 42.2, 0, 4), act('Run', 5)], fmt);
+  assert.deepEqual(ms.slice(0, 3).map((m) => m[1]), ['2', '2', '1']);
+  assert.equal(badge('run', act('Run', 42.2), fmt), 'Maraton');
+  assert.equal(badge('run', act('Ride', 120), fmt), null, 'más sportág nem kap jelvényt');
+  assert.equal(badge('road', act('Ride', 120), fmt), '100 km+');
+  assert.equal(sanitizeOptions({ niche: 'trail' }).niche, 'trail');
+  assert.equal(sanitizeOptions({ niche: '__proto__' }).niche, 'auto');
+});
+
+test('elektronikus használat: kattintható tartalomjegyzék, belső hivatkozások, QR-link, könyvszerű nézet', async () => {
+  const m = await (await import('./helpers.mjs')).mupdf();
+  for (const niche of ['auto', 'trail', 'road', 'swim', 'off']) {
+    const { file, rep } = await build({ niche, qr: true, coverStyle: 'routes' }, `nav-${niche}`);
+    const doc = m.Document.openDocument(fs.readFileSync(file), 'application/pdf');
+    const root = doc.asPDF().getTrailer().get('Root');
+    assert.equal(root.get('PageLayout').asName(), 'TwoPageRight');
+    let internal = 0;
+    let strava = 0;
+    for (let i = 0; i < doc.countPages(); i++) {
+      for (const l of doc.loadPage(i).getLinks()) {
+        if (l.isExternal()) {
+          assert.match(l.getURI(), /^https:\/\/www\.strava\.com\/activities\/\d+$/);
+          strava++;
+        } else {
+          const target = doc.resolveLink(l);
+          assert.ok(target >= 0 && target < rep.pages, `${l.getURI()} → ${target}`);
+          internal++;
+        }
+      }
+    }
+    assert.ok(internal > 10, `belső hivatkozások: ${internal}`);
+    assert.equal(strava, seeded.photoActs.length, 'minden fotós aktivitás QR-kódja kattintható');
+    const tocLinks = doc.loadPage(1).getLinks().map((l) => l.getURI()); // borító után a tartalomjegyzék
+    assert.ok(tocLinks.includes('#nameddest=sec-overview') && tocLinks.some((u) => u.startsWith('#nameddest=act-')), tocLinks.join(','));
+    let back = 0;
+    for (let i = 2; i < doc.countPages(); i++) if (doc.loadPage(i).getLinks().some((l) => l.getURI() === '#nameddest=toc')) back++;
+    assert.ok(back >= rep.pages / 2, `az élőfej visszavisz a tartalomhoz (${back} oldalon)`);
+  }
 });

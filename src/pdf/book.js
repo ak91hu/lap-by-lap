@@ -25,6 +25,7 @@ import { projectToBox, decodePolyline } from './polyline.js';
 import { buildTrack, trimTrack, hasElevation, locatePhotos } from './track.js';
 import { renderBasemap, basemapEnabled } from './maps.js';
 import { weatherKey } from '../weather.js';
+import { NICHES, detectNiche, orderStats, vertStat, badge, milestones, drawMotif, hashSeed } from './niche.js';
 
 const require = createRequire(import.meta.url);
 const fontDir = (pkg) => path.dirname(require.resolve(`@expo-google-fonts/${pkg}/package.json`));
@@ -98,6 +99,7 @@ export async function buildBook(args) {
 
 async function renderBook({ entries, athlete, avatarFile, options, outFile, ctx, fmt, images, dry = false, marks = null }) {
   const book = new Book(options, athlete, fmt, images, null, dry);
+  book.setContent(entries);
   const finished = dry ? book.pipeNull() : book.pipeTo(outFile);
   const ordered = options.order === 'desc' ? [...entries].reverse() : entries;
   const chapters = buildChapters(ordered, options.chapters, fmt);
@@ -146,6 +148,7 @@ export async function buildCoverSpread({ entries, athlete, options, outFile, fmt
   const book = new Book({ ...options, bleed: true, cropMarks: false, gutter: false }, athlete, fmt, images, {
     w: tw * 2 + spine, h: size.h * MM,
   });
+  book.setContent(entries);
   const finished = book.pipeTo(outFile);
   book.newPage({ footer: false });
   const b = book.bleed;
@@ -158,6 +161,11 @@ export async function buildCoverSpread({ entries, athlete, options, outFile, fmt
 }
 
 // ====================================================================== segédek
+
+/** Nulla értékű mérföldkő (pl. „0” maraton, „0,0×” Everest) – ezeket nem mutatjuk. */
+function isZero(v) {
+  return !v || /^0([.,]0)?×?$/.test(v);
+}
 
 function groupBy(arr, keyFn) {
   const m = new Map();
@@ -297,10 +305,12 @@ class Book {
       pdfVersion: '1.7',
       lang: fmt.lang === 'hu' ? 'hu-HU' : 'en-GB',
       displayTitle: true,
+      // Képernyőn könyvként nyílik: a borító egyedül, utána oldalpárok (bal–jobb), mint a nyomtatott könyvben.
+      pageLayout: 'twoPageRight',
       info: {
         Title: opts.title || 'Lap by Lap',
         Author: athleteName(athlete),
-        Subject: dateRange([]) || 'Strava',
+        Subject: 'Strava',
         Creator: 'Lap by Lap',
         Producer: 'Lap by Lap / PDFKit',
       },
@@ -309,6 +319,45 @@ class Book {
       this.doc.registerFont(name, path.join(fontDir(pkg), file));
     }
     if (!dry) this.outputIntent();
+  }
+
+  /**
+   * A tartalomtól függő beállítások: sportág-specifikus kiadás, motívum, a PDF metaadatai, és hogy
+   * mely aktivitásoknak lesz saját oldala (csak ezekre mutathat belső hivatkozás).
+   */
+  setContent(entries) {
+    const acts = entries.map((e) => e.activity);
+    this.niche = detectNiche(acts, this.opts.niche);
+    this.motif = NICHES[this.niche]?.motif || null;
+    this.edition = this.niche ? this.f.t(`ed_${this.niche}`) : '';
+    this.seed = hashSeed(`${this.opts.title}|${this.niche}`);
+    this.paged = new Set(entries.filter((e) => e.photos.length).map((e) => String(e.activity.id)));
+    this.tocOn = this.opts.toc !== false;
+    const info = this.doc.info;
+    info.Subject = [dateRange(entries), this.edition, 'Strava'].filter(Boolean).join(' · ');
+    const sports = [...new Set(acts.map(activityType))].slice(0, 12).map((t) => this.f.sport(t));
+    info.Keywords = ['Lap by Lap', 'Strava', this.edition, ...sports].filter(Boolean).join(', ');
+  }
+
+  /** Névvel ellátott ugrási cél az aktuális oldalra (tartalomjegyzék, kereszthivatkozások). */
+  dest(name) {
+    this.doc.addNamedDestination(name, 'Fit');
+  }
+
+  /** Belső hivatkozás egy aktivitás oldalára, ha az aktivitásnak van saját oldala. */
+  linkAct(a, x, y, w, h) {
+    if (a && this.paged?.has(String(a.id))) this.doc.goTo(x, y, w, h, `act-${a.id}`);
+  }
+
+  /** Díszítő motívum a kiadás szerint (csak díszítés: borító, nyitóoldalak). */
+  motifArea(x, y, w, h, opacity) {
+    if (!this.motif) return;
+    drawMotif(this.doc, this.motif, x, y, w, h, {
+      color: this.accent === this.c.ink && !this.c.dark ? this.c.ink : this.accent,
+      opacity: opacity ?? (this.c.dark ? 0.22 : 0.16),
+      seed: this.seed + Math.round(y) + this.pageNo,
+      s: this.s,
+    });
   }
 
   /** sRGB OutputIntent: a nyomda színkezelése egyértelműen tudja, milyen színtérben vannak a képek és a színek. */
@@ -373,7 +422,11 @@ class Book {
     this.W = this.tw - 2 * this.m - this.gutter;
     this.y0 = this.m;
     this.yMax = this.th - this.m;
-    if (footer) this.footer(right);
+    if (footer) {
+      this.footer(right);
+      // Képernyőn az élőfej (oldalszám + cím) a tartalomjegyzékre ugrik.
+      if (this.tocOn && this.tocPage && this.pageNo > this.tocPage) this.doc.goTo(this.x0, this.th - this.m * 0.6 - 3, this.W, 7.4 * this.s + 6, 'toc');
+    }
     return this.y0;
   }
 
@@ -524,13 +577,14 @@ class Book {
     const s = this.s;
     const f = this.f;
     const rows = [];
-    rows.push({ kind: 'section', label: f.t('overview'), key: 'overview' });
-    if (this.opts.routesPage !== false && entries.filter((e) => e.activity.polyline).length >= 4) rows.push({ kind: 'section', label: f.t('allRoutes'), key: 'routes' });
+    rows.push({ kind: 'section', label: f.t('overview'), key: 'overview', dest: 'sec-overview' });
+    if (this.opts.routesPage !== false && entries.filter((e) => e.activity.polyline).length >= 4) rows.push({ kind: 'section', label: f.t('allRoutes'), key: 'routes', dest: 'sec-routes' });
     for (const ch of chapters) {
-      if (ch.kind !== 'none') rows.push({ kind: 'year', label: ch.title, key: ch.key });
+      if (ch.kind !== 'none') rows.push({ kind: 'year', label: ch.title, key: ch.key, dest: `ch-${ch.key}` });
       for (const e of ch.list) {
         if (!e.photos.length) continue;
-        rows.push({ kind: 'item', label: e.activity.name || f.t('untitled'), date: f.dayMonth(localDate(e.activity)), key: e.activity.id });
+        const b = badge(this.niche, e.activity, f);
+        rows.push({ kind: 'item', label: e.activity.name || f.t('untitled'), date: f.dayMonth(localDate(e.activity)), key: e.activity.id, dest: `act-${e.activity.id}`, badge: b });
       }
     }
     const page = (r) => {
@@ -546,6 +600,8 @@ class Book {
     while (i < rows.length) {
       let y = this.newPage();
       if (first) {
+        this.tocPage = this.pageNo;
+        this.dest('toc');
         this.doc.outline.addItem(f.t('contents'));
         this.kicker(this.opts.title || 'Lap by Lap', this.x0, y, this.W);
         y += 14 * s;
@@ -567,7 +623,9 @@ class Book {
           if (cy + h > this.yMax - 4 * s) break;
           // ne maradjon egy évcím árván az oszlop alján
           if (r.kind === 'year' && cy + h + rowH.item * 2 > this.yMax) break;
-          this.tocRow(r, page(r), cx, cy, colW);
+          const pg = page(r);
+          this.tocRow(r, pg, cx, cy, colW);
+          if (marks && pg) this.doc.goTo(cx, cy - 2 * s, colW, h, r.dest);
           cy += h;
           i++;
         }
@@ -600,8 +658,17 @@ class Book {
       while (label.length > 1 && d.widthOfString(`${label}…`) > maxLabel) label = label.slice(0, -1);
       label = `${label.trimEnd()}…`;
     }
-    const lw = d.widthOfString(label);
+    let lw = d.widthOfString(label);
     this.text(label, tx, y, { font, size, color: this.c.ink, lines: 1 });
+    if (r.badge) {
+      const bt = r.badge.toLocaleUpperCase(this.f.locale);
+      d.font('sansSemi').fontSize(6 * s);
+      const bw = d.widthOfString(bt, { characterSpacing: 0.5 * s });
+      if (lw + 8 * s + bw + 20 * s < maxLabel) {
+        this.text(bt, tx + lw + 6 * s, y + size * 0.22, { font: 'sansSemi', size: 6 * s, color: this.accent, lines: 1, spacing: 0.5 * s });
+        lw += 6 * s + bw;
+      }
+    }
     // pontozott vezetővonal a címtől az oldalszámig
     const lx0 = tx + lw + 5 * s;
     const lx1 = x + w - numW - 2 * s;
@@ -635,7 +702,7 @@ class Book {
     const rawTitle = this.opts.title || 'Lap by Lap';
     const title = this.headUpper ? rawTitle.toLocaleUpperCase(this.f.locale) : rawTitle;
     const titleSize = Math.min(64, 44 * s * Math.sqrt(w / 595)) * this.headScale;
-    const meta = [athleteName(this.athlete), this.opts.volumeLabel, dateRange(entries)].filter(Boolean).join('   ·   ');
+    const meta = [athleteName(this.athlete), this.opts.volumeLabel, dateRange(entries), this.edition].filter(Boolean).join('   ·   ');
 
     if (style === 'photo') {
       const photo = coverFile ? { file: coverFile } : pickCoverPhoto(entries, w / h);
@@ -662,6 +729,7 @@ class Book {
     } else {
       // Útvonal-mozaik borító: papírszín, nagy cím, alatta a leghosszabb útvonalak rácsa.
       d.rect(bx, by, bw, bh).fill(this.tintBg);
+      this.motifArea(bx, by, bw, bh, this.c.dark ? 0.16 : 0.12);
       let ty = y + m * 1.1;
       this.kicker(meta, tx, ty, tW);
       ty += 18 * s;
@@ -697,8 +765,10 @@ class Book {
     d.fillColor(this.c.ink).text(title, x, y, { width: w, align: 'center' });
     let ty = y + h + 8 * s;
     if (this.opts.subtitle) ty += this.text(this.opts.subtitle, x, ty, { font: this.italicFont, size: 13 * s, color: this.c.muted, width: w, align: 'center', lines: 2 }) + 10 * s;
-    const meta = [athleteName(this.athlete), this.opts.volumeLabel, dateRange(entries)].filter(Boolean).join('   ·   ');
+    const meta = [athleteName(this.athlete), this.opts.volumeLabel, dateRange(entries), this.edition].filter(Boolean).join('   ·   ');
     this.text(meta.toLocaleUpperCase(this.f.locale), x, ty + 10 * s, { font: 'sansSemi', size: 7 * s, color: this.c.muted, width: w, align: 'center', lines: 1, spacing: 1.1 * s });
+    const b = this.bleed;
+    this.motifArea(-b, this.th * 0.66, this.tw + 2 * b, this.th * 0.34 + b, this.c.dark ? 0.16 : 0.1);
     this.doc.outline.addItem(title);
   }
 
@@ -758,6 +828,7 @@ class Book {
     const acts = entries.map((e) => e.activity);
     let y = this.newPage();
     this.marks.sections.overview = this.pageNo;
+    this.dest('sec-overview');
     this.doc.outline.addItem(f.t('overview'));
     const x = this.x0;
     const W = this.W;
@@ -774,7 +845,7 @@ class Book {
       }
       tx = x + 2 * r + 16 * s;
     }
-    this.kicker(f.t('overview'), tx, y + 4 * s, W);
+    this.kicker([f.t('overview'), this.edition].filter(Boolean).join('   ·   '), tx, y + 4 * s, W);
     this.text(athleteName(this.athlete) || 'Strava', tx, y + 16 * s, { font: this.headFont, size: 26 * s, width: x + W - tx, lines: 1 });
     const place = [this.athlete?.city, this.athlete?.country].filter(Boolean).join(', ');
     this.text([place, dateRange(entries)].filter(Boolean).join('   ·   '), tx, y + 50 * s, { size: 9 * s, color: this.c.muted, width: x + W - tx, lines: 1 });
@@ -792,6 +863,20 @@ class Book {
       [f.t('activeDays'), f.n0(t.days)],
       [f.t('photos'), f.n0(photos)],
     ], x, y, W, { valueSize: 21, cols: W > 420 * s ? 3 : 2 }) + 24 * s;
+
+    // A kiadás mérföldkövei (pl. félmaratonok, Everest-egyenérték, 100 km+ körök) – a sportág saját nyelvén.
+    const ms = milestones(this.niche, acts, f).filter(([, v]) => !isZero(v));
+    if (ms.length && this.yMax - y > 330 * s) {
+      this.hair(x, y, W);
+      y += 14 * s;
+      this.kicker(`${f.t('msTitle')}   ·   ${this.edition}`, x, y, W);
+      y += 20 * s;
+      const cols = W > 420 * s ? ms.length : 2;
+      const gh = this.statGrid(ms.map(([l, v]) => [l, v]), x, y, W, { valueSize: 17, cols, valueColor: this.accent });
+      const cw = W / cols;
+      ms.forEach(([, , a], i) => this.linkAct(a, x + (i % cols) * cw, y + Math.floor(i / cols) * 44 * s, cw, 32 * s));
+      y += gh + 22 * s;
+    }
 
     const recs = records(entries, f);
     if (recs.length) {
@@ -813,6 +898,7 @@ class Book {
         this.text(rec.value, cx, cy + 11 * s, { font: 'sansSemi', size: 13.5 * s, color: this.accent, width: vw, lines: 1, features: ['tnum'] });
         this.text(rec.detail, cx + vw, cy + 11 * s, { font: 'sansMedium', size: 8.8 * s, color: this.c.ink, width: colW - vw, lines: 1 });
         if (rec.when) this.text(rec.when, cx + vw, cy + 23.5 * s, { size: 7.4 * s, color: this.c.muted, width: colW - vw, lines: 1 });
+        this.linkAct(rec.act, cx, cy - 2 * s, colW, rowH - 6 * s);
         if (Math.floor(i / cols) < Math.ceil(shown.length / cols) - 1) this.hair(cx, cy + rowH - 7 * s, colW, this.c.soft);
       });
       y += Math.ceil(shown.length / cols) * rowH + 10 * s;
@@ -873,6 +959,7 @@ class Book {
     const s = this.s;
     let y = this.newPage();
     this.marks.sections.routes = this.pageNo;
+    this.dest('sec-routes');
     this.kicker(dateRange(entries), this.x0, y, this.W);
     y += 14 * s;
     this.text(this.f.t('allRoutes'), this.x0, y, { font: this.headFont, size: 24 * s, width: this.W, lines: 1 });
@@ -939,12 +1026,16 @@ class Book {
     }
     let y = this.newPage({ bg: this.tintBg });
     this.marks.years[ch.key] = this.pageNo;
+    this.dest(`ch-${ch.key}`);
     this.startChapter(ch.title);
     const x = this.x0;
     const W = this.W;
+    const b = this.bleed;
+    const titleSize = Math.min(58 * s, this.th * 0.085);
+    this.motifArea(-b, -b, this.tw + 2 * b, y + b + 12 * s + titleSize * 2.3);
     this.kicker(f.t(ch.kind === 'sport' ? 'sport' : 'chapter'), x, y, W);
     y += 12 * s;
-    y += this.text(ch.title, x, y, { font: this.headFont, size: Math.min(58 * s, this.th * 0.085), width: W, lines: 2, lineGap: -4 }) + 22 * s;
+    y += this.text(ch.title, x, y, { font: this.headFont, size: titleSize, width: W, lines: 2, lineGap: -4 }) + 22 * s;
     const t = totals(acts);
     const photos = list.reduce((n, e) => n + e.photos.length, 0);
     y += this.statGrid([
@@ -955,6 +1046,7 @@ class Book {
       [f.t('activeDays'), f.n0(t.days)],
       [f.t('photos'), f.n0(photos)],
     ], x, y, W, { valueSize: 17, cols: 3 }) + 28 * s;
+    y += this.nicheLine(acts, x, y - 12 * s, W);
     // A fejezet útvonalai poszterszerűen, alatta a legjobb pillanatok.
     const best = list.filter((e) => e.photos.some((p) => !p.isVideo))
       .sort((a, b) => (b.activity.kudos_count || 0) - (a.activity.kudos_count || 0))
@@ -973,8 +1065,18 @@ class Book {
       for (let i = 0; i < best.length; i++) {
         const p = best[i].photos.find((q) => !q.isVideo);
         await this.coverImage(p.file, x + i * (cw + this.gap), y, cw, stripH);
+        this.linkAct(best[i].activity, x + i * (cw + this.gap), y, cw, stripH);
       }
     }
+  }
+
+  /** A kiadás mérföldkövei egy sorban (fejezetnyitókon); a felhasznált magasságot adja vissza. */
+  nicheLine(acts, x, y, W) {
+    const ms = milestones(this.niche, acts, this.f).filter(([, v]) => !isZero(v));
+    if (!ms.length) return 0;
+    const line = ms.map(([l, v]) => `${l}  ${v}`).join('     ·     ');
+    this.text(line, x, y, { font: 'sansSemi', size: 8.2 * this.s, color: this.accent, width: W, lines: 1, features: ['tnum'] });
+    return 22 * this.s;
   }
 
   async yearOpener(yr, list, key = String(yr)) {
@@ -996,13 +1098,16 @@ class Book {
     }
     let y = this.newPage({ bg: this.tintBg });
     this.marks.years[key] = this.pageNo;
+    this.dest(`ch-${key}`);
     this.startChapter(String(yr));
     const x = this.x0;
     const W = this.W;
-
-    this.kicker(f.t('yearInReview'), x, y, W);
-    y += 8 * s;
     const yearSize = Math.min(118 * s, this.th * 0.17);
+    const b = this.bleed;
+    this.motifArea(-b, -b, this.tw + 2 * b, y + b + 8 * s + yearSize * 1.05);
+
+    this.kicker([f.t('yearInReview'), this.edition].filter(Boolean).join('   ·   '), x, y, W);
+    y += 8 * s;
     this.text(String(yr), x - yearSize * 0.04, y, { font: this.headFont, size: yearSize, color: this.c.ink, width: W, lines: 1, features: ['lnum'] });
     y += yearSize * 1.18;
 
@@ -1016,11 +1121,18 @@ class Book {
       [f.t('activeDays'), f.n0(t.days)],
       [f.t('photos'), f.n0(photos)],
     ], x, y, W, { valueSize: 17, cols: 3 }) + 26 * s;
+    y += this.nicheLine(acts, x, y - 10 * s, W);
 
+    // Hegyi kiadásokban a havi diagram a szintemelkedést mutatja – ott az számít.
+    const useElev = NICHES[this.niche]?.monthly === 'elevation' && t.elevation > 0;
     const useDist = t.distance > 0;
     const monthly = new Array(12).fill(0);
-    for (const a of acts) monthly[localDate(a).getUTCMonth()] += useDist ? f.distanceValue(a.distance || 0) : (a.moving_time || 0) / 3600;
-    this.kicker(useDist ? (f.imperial ? f.t('perMonthMi') : f.t('perMonthKm')) : f.t('perMonthH'), x, y, W, this.c.muted);
+    for (const a of acts) {
+      monthly[localDate(a).getUTCMonth()] += useElev ? (a.total_elevation_gain || 0) / (f.imperial ? 0.3048 : 1)
+        : useDist ? f.distanceValue(a.distance || 0) : (a.moving_time || 0) / 3600;
+    }
+    const chartLabel = useElev ? (f.imperial ? f.t('perMonthFt') : f.t('perMonthM')) : useDist ? (f.imperial ? f.t('perMonthMi') : f.t('perMonthKm')) : f.t('perMonthH');
+    this.kicker(chartLabel, x, y, W, this.c.muted);
     y += 16 * s;
     const chartH = Math.max(50 * s, Math.min(105 * s, this.yMax - y - 230 * s));
     this.monthBars(monthly, x, y, W, chartH);
@@ -1043,6 +1155,7 @@ class Book {
       for (let i = 0; i < best.length; i++) {
         const p = best[i].photos.find((q) => !q.isVideo);
         await this.coverImage(p.file, x + i * (cw + this.gap), y, cw, stripH);
+        this.linkAct(best[i].activity, x + i * (cw + this.gap), y, cw, stripH);
       }
     }
   }
@@ -1155,6 +1268,7 @@ class Book {
     let y;
     if (hero) y = await this.heroHeader(a, hero, track, photos, grid.length === 0);
     else y = await this.classicHeader(a, track, photos);
+    this.dest(`act-${a.id}`);
     (this.yearOutline || this.doc.outline).addItem(outline);
     // Fekvő hős-oldalon a fél oldalas oszlop túl keskeny egy fotórácshoz: a képek a következő oldalra kerülnek.
     if (hero && this.landscape && grid.length) y = this.yMax;
@@ -1187,8 +1301,10 @@ class Book {
     if (a.device_watts && a.average_watts) add('power', f.t('statPower'), `${Math.round(a.average_watts)} W`);
     if (a.calories) add('calories', f.t('statCalories'), `${f.n0(Math.round(a.calories))} kcal`);
     if (a.elev_high != null && a.total_elevation_gain > 50) add('high', f.t('statHigh'), f.elevation(a.elev_high), `▲${f.elevation(a.elev_high)}`);
+    const vert = vertStat(this.niche, a, f);
+    if (vert) add('vert', f.t('statVert'), vert);
     if (a.kudos_count) add('kudos', f.t('statKudos'), f.n0(a.kudos_count), `${f.n0(a.kudos_count)} kudos`);
-    return out.slice(0, 9);
+    return orderStats(this.niche, out).slice(0, 9);
   }
 
   /** Adatblokk az elrendezés szerint: magazinban tagolt sáv, galériában és naplóban egyetlen elegáns sor. */
@@ -1237,10 +1353,14 @@ class Book {
     const s = this.s;
     const q = this.qrSize(a);
     const tw = q ? W - q - 10 * s : W;
-    let h = this.kicker(`${this.f.sport(activityType(a))}   ·   ${this.f.longDate(a)}`, x, y, tw) + 7 * s;
+    const bd = badge(this.niche, a, this.f);
+    // Jelvénynél a hét napja elmarad, hogy a sor kiférjen.
+    let h = this.kicker([this.f.sport(activityType(a)), bd, bd ? this.f.mediumDate(a) : this.f.longDate(a)].filter(Boolean).join('   ·   '), x, y, tw) + 7 * s;
     h += this.text(a.name || this.f.t('untitled'), x, y + h, { font: this.headFont, size: 24 * s, width: tw, lines: maxLines, lineGap: -2 }) + 14 * s;
     if (q) {
-      this.drawQr(`https://www.strava.com/activities/${a.id}`, x + W - q, y, q);
+      const url = `https://www.strava.com/activities/${a.id}`;
+      this.drawQr(url, x + W - q, y, q);
+      this.doc.link(x + W - q, y, q, q, url);
       h = Math.max(h, q + 10 * s);
     }
     return h;
@@ -1727,7 +1847,7 @@ class Book {
     const y = this.th - this.m - 64 * s;
     this.doc.rect(this.tw / 2 - 9 * s, y - 16 * s, 18 * s, 2).fill(this.accent);
     this.text(this.opts.title || 'Lap by Lap', x, y, { font: this.headFont, size: 12 * s, width: w, align: 'center', lines: 1 });
-    const lines = [this.f.t('colophon', { date: this.f.today() }), this.f.t('dataSource')];
+    const lines = [this.edition, this.f.t('colophon', { date: this.f.today() }), this.f.t('dataSource')].filter(Boolean);
     if (basemapEnabled() && this.opts.showMaps !== false) lines.push(this.f.t('mapData', { attr: MAP.attribution }));
     this.text(lines.join('\n'), x, y + 19 * s, { size: 7 * s, color: this.c.muted, width: w, align: 'center', lineGap: 2 });
   }
@@ -1764,7 +1884,7 @@ function records(entries, f) {
   const acts = entries.map((e) => e.activity);
   const out = [];
   const best = (fn) => acts.reduce((b, a) => (fn(a) > (b ? fn(b) : 0) ? a : b), null);
-  const rec = (label, value, a) => out.push({ label, value, detail: a.name || f.t('untitled'), when: f.longDate(a) });
+  const rec = (label, value, a) => out.push({ label, value, detail: a.name || f.t('untitled'), when: f.longDate(a), act: a });
   const longest = best((a) => a.distance || 0);
   if (longest?.distance) rec(f.t('recLongest'), f.distance(longest.distance), longest);
   const climb = best((a) => a.total_elevation_gain || 0);

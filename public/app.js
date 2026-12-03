@@ -13,7 +13,7 @@ const state = {
   types: new Set(),
   excluded: new Set(),
   favorites: new Set(),
-  stats: new Set(['distance', 'time', 'elevation', 'pace', 'weather', 'hr', 'power', 'calories', 'high', 'kudos']),
+  stats: new Set(['distance', 'time', 'elevation', 'pace', 'vert', 'weather', 'hr', 'power', 'calories', 'high', 'kudos']),
   coverId: null,
   coverUrl: null,
   busy: false,
@@ -522,7 +522,7 @@ function renderFavCount() {
   scheduleSave();
 }
 
-const STAT_KEYS = ['distance', 'time', 'elevation', 'pace', 'weather', 'hr', 'power', 'calories', 'high', 'kudos'];
+const STAT_KEYS = ['distance', 'time', 'elevation', 'pace', 'vert', 'weather', 'hr', 'power', 'calories', 'high', 'kudos'];
 function renderStatChips() {
   $('#stat-chips').replaceChildren(...STAT_KEYS.map((k) => chip(tr(`stat.${k}`), state.stats.has(k), () => {
     if (state.stats.has(k)) state.stats.delete(k);
@@ -771,6 +771,7 @@ function collectOptions(preview) {
     pageSize: fd.get('pageSize'),
     theme: fd.get('theme'),
     typeface: fd.get('typeface'),
+    niche: fd.get('niche'),
     coverStyle: fd.get('coverStyle'),
     coverId: state.coverId,
     from: fd.get('from') || null,

@@ -1,5 +1,6 @@
 // A könyvkészítési kérés beállításainak ellenőrzése és alapértékei (minden mező kliensoldali, ezért szigorúan szűrjük).
 import { PAGE_SIZES, THEMES, PAPER_CALIPER } from './pdf/book.js';
+import { NICHES } from './pdf/niche.js';
 import { normLang } from './i18n.js';
 import { parseRef } from './photos.js';
 import { weatherEnabled } from './weather.js';
@@ -25,7 +26,8 @@ export function sanitizeOptions(body, reqLang = 'en') {
     routeColor: o.routeColor === 'ink' ? 'ink' : 'accent',
     chapters: ['month', 'season', 'sport', 'none'].includes(o.chapters) ? o.chapters : 'year',
     order: o.order === 'desc' ? 'desc' : 'asc',
-    stats: Array.isArray(o.stats) ? o.stats.filter((k) => ['distance', 'time', 'elevation', 'pace', 'weather', 'hr', 'power', 'calories', 'high', 'kudos'].includes(k)) : null,
+    stats: Array.isArray(o.stats) ? o.stats.filter((k) => ['distance', 'time', 'elevation', 'pace', 'vert', 'weather', 'hr', 'power', 'calories', 'high', 'kudos'].includes(k)) : null,
+    niche: o.niche === 'off' || Object.hasOwn(NICHES, o.niche ?? '') ? o.niche : 'auto',
     excludePhotos: new Set((Array.isArray(o.excludePhotos) ? o.excludePhotos.slice(0, 50000) : []).map(parseRef).filter(Boolean).map((r) => r.join('/'))),
     weather: bool(o.weather, true) && weatherEnabled(),
     qr: bool(o.qr, true),

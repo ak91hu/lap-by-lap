@@ -34,6 +34,7 @@ export class Fmt {
     this._n2 = nf(2, 2);
     const df = (o) => new Intl.DateTimeFormat(this.locale, { timeZone: 'UTC', ...o });
     this._long = df({ year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+    this._medium = df({ year: 'numeric', month: 'long', day: 'numeric' });
     this._time = df({ hour: '2-digit', minute: '2-digit', hour12: false });
     this._short = df({ year: 'numeric', month: '2-digit', day: '2-digit' });
     this._dayMonth = df({ month: 'short', day: 'numeric' });
@@ -121,6 +122,12 @@ export class Fmt {
   longDate(a) {
     const d = localDate(a);
     return `${this._long.format(d)}, ${this._time.format(d)}`;
+  }
+
+  /** Dátum és idő a hét napja nélkül (szűkebb helyre). */
+  mediumDate(a) {
+    const d = localDate(a);
+    return `${this._medium.format(d)}, ${this._time.format(d)}`;
   }
 
   shortDate(d) {
